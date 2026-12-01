@@ -1,4 +1,4 @@
-import { Page, expect } from '@playwright/test';
+import { Locator, Page, expect } from '@playwright/test';
 
 /**
  * Stripe test cards (https://docs.stripe.com/testing).
@@ -32,23 +32,33 @@ interface FillOpts {
 export async function fillStripeCheckoutForm(page: Page, opts: FillOpts = {}): Promise<void> {
   const card = STRIPE_TEST_CARDS[opts.card ?? 'success'];
   await expect(page).toHaveURL(/checkout\.stripe\.com/, { timeout: 15_000 });
+  const checkoutForm = await getCheckoutForm(page);
 
-  await page.getByRole('textbox', { name: 'Email' }).fill(opts.email ?? 'stripe-receipt@test.playaplan.local');
-  await page.getByRole('textbox', { name: 'Card number' }).fill(card);
-  await page.getByRole('textbox', { name: 'Expiration' }).fill(opts.exp ?? '12 / 34');
-  await page.getByRole('textbox', { name: 'CVC' }).fill(opts.cvc ?? '123');
-  await page.getByRole('textbox', { name: 'Cardholder name' }).fill(opts.name ?? 'Test User');
+  await checkoutForm.getByRole('textbox', { name: 'Email' }).fill(opts.email ?? 'stripe-receipt@test.playaplan.local');
+  await checkoutForm.getByRole('textbox', { name: 'Card number' }).fill(card);
+  await checkoutForm.getByRole('textbox', { name: /^Expiration/i }).fill(opts.exp ?? '12 / 34');
+  await checkoutForm.getByRole('textbox', { name: /^(CVC|Security code)$/i }).fill(opts.cvc ?? '123');
+  await checkoutForm.getByRole('textbox', { name: /^(Cardholder name|Name on card)$/i }).fill(opts.name ?? 'Test User');
 
   // Country defaults to US in test mode; ZIP appears for US/CA.
-  const zipBox = page.getByRole('textbox', { name: 'ZIP' });
+  const zipBox = checkoutForm.getByRole('textbox', { name: /^ZIP(?: code)?$/i });
   if (await zipBox.isVisible().catch(() => false)) {
     await zipBox.fill(opts.zip ?? '94110');
   }
 }
 
+async function getCheckoutForm(page: Page): Promise<Locator> {
+  const iframes = page.locator('iframe');
+  if ((await iframes.count()) > 0) {
+    return page.frameLocator('iframe').first().locator('body');
+  }
+  return page.locator('body');
+}
+
 /** Click the Pay button. Does not wait for the redirect. */
 export async function submitStripePayment(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Pay' }).click();
+  const checkoutForm = await getCheckoutForm(page);
+  await checkoutForm.getByRole('button', { name: 'Pay' }).click();
 }
 
 /**
@@ -66,12 +76,13 @@ export async function waitForAppReturn(page: Page, timeoutMs = 30_000): Promise<
  * Stripe surfaces the failure inline rather than redirecting on declined cards.
  */
 export async function expectStripeDecline(page: Page): Promise<void> {
+  const checkoutForm = await getCheckoutForm(page);
   // Stripe's inline error region uses role=alert. Common phrasings: "Your card
   // was declined.", "Your card has insufficient funds.", "Your card number is
   // incorrect.". Match loosely.
-  const alert = page
+  const alert = checkoutForm
     .locator('[role="alert"]')
-    .or(page.getByText(/declined|insufficient funds|incorrect|did not go through/i));
+    .or(checkoutForm.getByText(/declined|insufficient funds|incorrect|did not go through/i));
   await expect(alert.first()).toBeVisible({ timeout: 15_000 });
   // We should still be on Stripe; the form did not submit successfully.
   await expect(page).toHaveURL(/checkout\.stripe\.com/);
