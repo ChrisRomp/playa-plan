@@ -48,11 +48,30 @@ export async function fillStripeCheckoutForm(page: Page, opts: FillOpts = {}): P
 }
 
 async function getCheckoutForm(page: Page): Promise<Locator> {
-  const iframes = page.locator('iframe');
-  if ((await iframes.count()) > 0) {
-    return page.frameLocator('iframe').first().locator('body');
+  let checkoutForm: Locator | undefined;
+  await expect
+    .poll(
+      async () => {
+        checkoutForm = await findCheckoutForm(page);
+        return checkoutForm !== undefined;
+      },
+      { timeout: 15_000 }
+    )
+    .toBe(true);
+  if (!checkoutForm) {
+    throw new Error('Stripe Checkout form was not found');
   }
-  return page.locator('body');
+  return checkoutForm;
+}
+
+async function findCheckoutForm(page: Page): Promise<Locator | undefined> {
+  for (const frame of page.frames()) {
+    const checkoutForm = frame.locator('body');
+    const cardNumber = checkoutForm.getByRole('textbox', { name: 'Card number' });
+    if ((await cardNumber.count()) > 0) {
+      return checkoutForm;
+    }
+  }
 }
 
 /** Click the Pay button. Does not wait for the redirect. */
